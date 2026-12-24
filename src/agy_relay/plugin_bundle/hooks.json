@@ -1,0 +1,19 @@
+{
+  "agy-relay-plugin-sync": {
+    "enabled": true,
+    "Stop": [
+      {
+        "type": "command",
+        "command": "agy-relay hook stop",
+        "timeout": 20
+      }
+    ],
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "agy-relay hook session-start",
+        "timeout": 10
+      }
+    ]
+  }
+}
