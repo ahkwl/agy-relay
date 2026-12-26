@@ -26,39 +26,38 @@
 
 ---
 
-## 설치 (2줄로 CLI + Antigravity 플러그인 완료)
+## 설치와 초기 설정 (0.1.2 개발 버전)
+
+Python 3.11 이상과 Antigravity CLI가 필요합니다. 현재 PyPI의 0.1.1에는 `setup`과 `uninstall`이 없습니다. 0.1.2 소스가 있는 폴더에서 다음 명령을 실행하세요.
 
 ```bash
-pipx install agy-relay          # 또는 uv tool install agy-relay / pip install agy-relay
-agy-relay install-plugin        # ~/.gemini/config/plugins/agy-relay/에 스킬 + 훅 자동 설치
+pipx install .                 # 또는 활성화된 가상환경에서 pip install .
+agy-relay setup
 ```
 
-> 소스 저장소에서 직접 설치하는 경우:
-> ```bash
-> git clone https://github.com/ahkwl/agy-relay.git
-> cd agy-relay
-> pip install -e .
-> agy-relay install-plugin
-> ```
+배포 후에는 `pipx install agy-relay` 또는 `pip install agy-relay`로 설치할 수 있습니다. 새 터미널에서도 `agy`, `agy-relay`, `agy-relay-onboard` 세 명령이 PATH에 있어야 합니다. 가상환경을 쓴다면 매번 활성화하세요.
 
----
+1. `setup`이 감지한 실행 파일과 셸 프로필, 전역 플러그인 위치를 확인하고 동의하세요. 기본 응답은 취소입니다.
+2. 처음이라면 아래 **방법 A**의 1~3단계에 따라 Google Drive API를 켜고 데스크톱 앱 OAuth JSON을 발급하세요. 경로를 입력하거나 `agy-relay setup --credentials ~/Downloads/client_secret.json`을 실행한 뒤 브라우저에서 로그인하세요. 기존 기본 토큰은 재사용합니다. 인증을 미루려면 `--skip-auth`로 설치한 뒤 `agy-relay auth --credentials 파일경로`를 실행하세요.
+3. 전역 플러그인과 셸 함수가 설치됩니다. 활성화 확인에 실패하면 `agy plugin list`와 Antigravity의 플러그인 설정을 확인한 뒤 다시 실행하세요. 새 터미널을 열어 적용하세요.
+
+기본 프로필은 Bash의 `~/.bashrc`, Zsh의 `~/.zshrc`, PowerShell의 현재 사용자용 `Microsoft.PowerShell_profile.ps1`입니다. Windows 기본 Documents 폴더와 Linux·macOS 기본 경로를 지원합니다. 로그인 Bash가 `.bashrc`를 읽지 않거나 프로필 경로를 변경한 경우 셸 설정을 확인하세요. 자동 감지가 다르면 `--shell bash`, `zsh`, `pwsh` 또는 `powershell`로 지정하세요. 한 번에 한 셸을 관리합니다.
+
+### 설정 복구
+
+```bash
+agy-relay uninstall
+```
+
+- 설치 전 파일은 `~/.config/agy-relay/setup.json`에 보관됩니다. 셸 프로필 내용이 포함될 수 있으므로 공유하지 마세요.
+- 여러 번 실행해도 함수나 백업이 중복되지 않습니다. 기존 수동 연동 함수는 유지합니다. 셸을 바꾸려면 먼저 복구한 뒤 설정하세요.
+- 복구하면 관리 블록을 제거하고 이전 플러그인 파일을 복원합니다. 블록 바깥의 편집은 유지합니다. 관리 블록이나 플러그인 파일이 변경됐다면 복구를 중단하고 백업을 남깁니다. 새 터미널에서 결과를 확인하세요.
+- 패키지, Google 로그인 정보, 프로젝트 설정과 승인, 기존 수동 훅은 유지됩니다. 전송도 중단하려면 각 프로젝트에서 `agy-relay auto-sync --disable`을 실행하세요. 패키지까지 제거하려면 복구 후 설치에 사용한 도구로 삭제하세요.
+- 두 명령의 `--yes`는 설치 또는 복구 확인만 생략합니다. 프로젝트 자동 전송은 별도로 승인해야 합니다.
 
 ## 빠른 시작
 
-### Bash에서 처음 실행할 때 자동 동기화 선택하기
-
-전역 플러그인을 설치하고 활성화한 뒤 Google Drive 로그인을 한 번 완료하세요. `agy-relay-onboard`가 PATH에 있는지 확인하고 다음 함수를 `~/.bashrc`에 추가한 후 새 터미널을 엽니다.
-
-```bash
-agy() {
-    if [[ $- == *i* && $# == 0 && -t 0 && -t 1 && -t 2 ]]; then
-        agy-relay-onboard || {
-            if [[ $? == 130 ]]; then return 130; fi
-        }
-    fi
-    command agy "$@"
-}
-```
+### 처음 실행할 때 자동 동기화 선택하기
 
 프로젝트 루트에서 인자 없이 `agy`를 실행하세요. 현재 폴더의 실제 경로를 기준으로 선택을 저장합니다. 홈과 그 상위 폴더, 기존 `.agy-relay` 폴더, 인자가 있는 명령과 비대화형 실행은 건너뜁니다.
 
@@ -148,6 +147,8 @@ agy-relay push --approve
 
 | 커맨드 | 설명 |
 | :--- | :--- |
+| `agy-relay setup` | 전역 플러그인·셸·Google 인증 설정 및 진단 |
+| `agy-relay uninstall` | setup 변경 복구 |
 | `agy-relay doctor` | 패키지·OAuth 파일·토큰·플러그인·훅 상태 종합 진단 |
 | `agy-relay install-plugin` | 내장 Antigravity 플러그인(`SKILL.md` + `hooks.json`)을 전역 또는 워크스페이스에 설치 |
 | `agy-relay auth` | Google Drive OAuth 2.0 최초 로그인 (`drive.file` 최소 권한) |

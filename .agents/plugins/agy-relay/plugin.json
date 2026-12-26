@@ -1,7 +1,7 @@
 {
   "name": "agy-relay",
   "displayName": "AGY Relay",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Sync Antigravity work context to Google Drive so you can seamlessly continue tasks in Gemini, Google AI Studio, or another Antigravity session when token quotas run low.",
   "logo": "assets/logo.svg",
   "author": {

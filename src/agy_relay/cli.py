@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Sequence
 
 from agy_relay import __version__
+from agy_relay.setup import register as register_setup
 from agy_relay.config import (
     approval_digest,
     approval_path,
@@ -459,6 +460,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
 
     sub = parser.add_subparsers(dest="command", required=True)
+    register_setup(sub)
 
     # init
     p_init = sub.add_parser("init", help="현재 워크스페이스에 agy-relay 설정을 초기화합니다.")
