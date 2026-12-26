@@ -1,15 +1,29 @@
-# Changelog
+# 변경 기록
 
-## [0.1.0] - 2026-12-24
+## 0.1.0 — 출시 예정
 
-### Added
-- **Google Drive 공유 컨텍스트 허브 엔진 (`agy-relay`)** 최초 릴리스
-  - `collector.py`: Git 상태/diff, Antigravity `transcript.jsonl` (`user_input`, `planner_response`, `generic` 압축), 아티팩트, 최근 수정 파일 수집
-  - `sanitizer.py`: `.env`/키 파일/바이너리/`*.egg-info` 제외 및 주요 API 키·토큰·Private Key 자동 `[REDACTED]` 마스킹
-  - `compactor.py`: 토큰 예산 제어 핸드오프 문서(`HANDOFF_LATEST.md`, `context_bundle.md`, `state.json`) 및 선택적 Gemini 요약
-  - `drive_sync.py`: `drive.file` 최소 권한 Google Drive API 백엔드(Google Docs 변환 + 동일 File ID 덮어쓰기 + 스냅샷 + 인박스 Pull) 및 `local_mirror` 백엔드
-  - `watcher.py`: 파일 변경 감지 + 디바운스 자동 푸시 데몬
-  - `hooks.py`: Antigravity `.agents/hooks.json` 자동 설치 및 `Stop` / `SessionStart` 훅 핸들러
-  - `plugin_installer.py`: 패키지 내장 Antigravity 플러그인(`SKILL.md` + `hooks.json` + `logo.svg`)을 한 번에 설치하는 `agy-relay install-plugin` 커맨드
-  - `cli.py`: `init`, `auth`, `push`, `pull`, `watch`, `status`, `doctor`, `install-hooks`, `install-plugin`, `hook` 커맨드
-- GitHub Actions 크로스플랫폼 CI 및 PyPI Trusted Publishing 릴리스 워크플로우 추가
+### 작업 이어받기
+
+- Antigravity 작업 내용을 Google Drive 또는 로컬 미러에 저장하고 다른 도구에서 이어서 작업할 수 있습니다.
+- 기본 설정은 프로젝트 메타데이터와 직접 작성한 메모를 공유합니다. `init --preset handoff`로 코드, 대화, 아티팩트를 함께 선택하거나 각 항목을 따로 켤 수 있습니다.
+- Git 변경 내역은 현재 워크스페이스 범위로 제한합니다. 모노레포 하위 폴더와 Markdown, 설정 파일, Dockerfile, Makefile을 지원합니다.
+- 최신 핸드오프 문서와 코드 번들을 갱신하고, 필요할 때 스냅샷을 저장합니다. Gemini 요약은 선택 기능입니다.
+
+### 전송과 접근 제어
+
+- `push --preview`는 외부 요청 없이 전송할 내용과 수집 건수, 제외 경고를 보여줍니다. `push --approve`는 실행 시점의 자료를 다시 수집해 전송합니다.
+- Stop·SessionStart 훅과 `watch`는 별도 승인이 필요합니다. `auto-sync --enable`과 `--disable`로 승인 상태를 관리하며, 설정이 달라지면 다시 승인해야 합니다.
+- 외부 세션 자료는 `--context-root`로 허용한 폴더에서만 수집합니다. Stop 훅은 경로 차단 사유를 로컬 로그에 남깁니다.
+- 인박스 본문을 에이전트에 자동 주입하지 않습니다. `pull`로 내려받아 검토한 뒤 `ack-inbox`로 읽음 표시할 수 있습니다.
+- 파일 제외 규칙과 인증 정보 마스킹을 적용하고, 전송 전 남아 있는 민감 정보 패턴을 검사합니다. OAuth 토큰은 원자적으로 교체하고 POSIX에서 소유자만 읽고 쓸 수 있도록 저장합니다.
+
+### 안정성 및 호환성
+
+- 프로젝트 식별자와 Drive 파일 형식을 확인해 다른 프로젝트나 이름이 같은 다른 형식의 파일을 잘못 선택하는 일을 방지합니다.
+- 훅 설치 명령에 워크스페이스 경로를 삽입하지 않습니다. 훅과 플러그인 설치 시 대상 경로의 심볼릭 링크를 검사합니다.
+- Windows에서 한글 CLI 도움말이 출력되지 않던 문제를 수정했습니다. Ubuntu, macOS, Windows에서 Python 3.11~3.13을 테스트합니다.
+- 릴리스 빌드, PyPI 게시, GitHub Release 생성 작업의 권한을 분리했습니다. 배포 전에 태그가 패키지 버전과 일치하는지 확인합니다.
+
+### 기존 개발 버전 사용자
+
+식별자가 없는 기존 동기화 폴더는 자동으로 인수하지 않습니다. 새 프로젝트 이름 지정과 훅 갱신 방법은 [이전 버전에서 전환하기](https://github.com/ahkwl/agy-relay#이전-버전에서-전환하기)를 참고하세요.
