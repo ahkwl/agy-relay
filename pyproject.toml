@@ -64,6 +64,7 @@ Repository = "https://github.com/ahkwl/agy-relay"
 Issues = "https://github.com/ahkwl/agy-relay/issues"
 
 [project.scripts]
+agy-relay-onboard = "agy_relay.onboarding:main"
 agy-relay = "agy_relay.cli:main"
 
 [tool.setuptools.packages.find]

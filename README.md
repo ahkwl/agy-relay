@@ -45,6 +45,28 @@ agy-relay install-plugin        # ~/.gemini/config/plugins/agy-relay/에 스킬 
 
 ## 빠른 시작
 
+### Bash에서 처음 실행할 때 자동 동기화 선택하기
+
+전역 플러그인을 설치하고 활성화한 뒤 Google Drive 로그인을 한 번 완료하세요. `agy-relay-onboard`가 PATH에 있는지 확인하고 다음 함수를 `~/.bashrc`에 추가한 후 새 터미널을 엽니다.
+
+```bash
+agy() {
+    if [[ $- == *i* && $# == 0 && -t 0 && -t 1 && -t 2 ]]; then
+        agy-relay-onboard || {
+            if [[ $? == 130 ]]; then return 130; fi
+        }
+    fi
+    command agy "$@"
+}
+```
+
+프로젝트 루트에서 인자 없이 `agy`를 실행하세요. 현재 폴더의 실제 경로를 기준으로 선택을 저장합니다. 홈과 그 상위 폴더, 기존 `.agy-relay` 폴더, 인자가 있는 명령과 비대화형 실행은 건너뜁니다.
+
+- **y**를 입력하면 폴더명으로 Google Drive 프로젝트를 설정하고 변경 코드·Git diff·대화·아티팩트 자동 전송을 승인합니다. CLI와 IDE의 `~/.gemini/{antigravity-cli,antigravity}/brain` 두 경로를 허용합니다. 다른 프로젝트의 세션도 이 경로에 있으므로 신뢰하는 프로젝트에서만 승인하세요. 범위를 좁히려면 거절한 뒤 아래 수동 설정을 이용하세요.
+- **n 또는 Enter**를 입력하면 프로젝트에 파일을 만들지 않고 홈에 거절을 기억합니다. 다시 선택하려면 해당 폴더에서 `agy-relay-onboard --retry`를 실행하세요.
+- 기존 승인 해제는 `agy-relay auto-sync --disable`, 설정 변경 후 재승인은 `agy-relay auto-sync --enable`을 사용하세요. 전역 플러그인을 쓰는 경우 중복 실행을 피하려면 워크스페이스 훅을 추가하지 마세요.
+
+
 ### 수집 범위 선택
 
 기본값인 `minimal`은 메타데이터와 직접 작성한 메모를 공유합니다. 아래 빠른 시작은 코드와 작업 맥락을 함께 전달하는 `--preset handoff`를 사용합니다. 이 옵션은 `--include-code --include-conversation --include-artifacts`와 같습니다. 세 옵션 중 원하는 것만 지정할 수도 있습니다. Gemini 요약과 자동 동기화는 별도로 켜야 합니다.
