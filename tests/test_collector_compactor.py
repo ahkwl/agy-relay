@@ -39,7 +39,8 @@ def test_collect_and_compact_git_transcript_and_artifacts(tmp_path: Path) -> Non
     art_dir.mkdir()
     (art_dir / "plan.md").write_text("# 구현 계획\n- 1단계 완료\n- 2단계 진행 중\n", encoding="utf-8")
 
-    config = RelayConfig(project_name="demo-proj", backend="local_mirror")
+    config = RelayConfig(project_name="demo-proj", backend="local_mirror", include_code=True,
+                         include_conversation=True, include_artifacts=True)
     ctx = collect_context(
         tmp_path,
         config,
@@ -52,7 +53,7 @@ def test_collect_and_compact_git_transcript_and_artifacts(tmp_path: Path) -> Non
     )
 
     assert ctx.git.is_git_repo
-    assert ".env" in ctx.skipped_sensitive_files
+    assert all(".env" not in line for line in ctx.git.status_lines)
     assert any(s.relative_path == "app.py" for s in ctx.file_snippets)
     assert ctx.redaction_count >= 2
     assert len(ctx.recent_turns) == 3

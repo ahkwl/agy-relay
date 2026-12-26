@@ -5,6 +5,8 @@ from __future__ import annotations
 from importlib import resources
 from pathlib import Path
 
+from agy_relay.config import check_install_path, private_write
+
 PLUGIN_DIR_NAME = "agy-relay"
 
 BUNDLE_RELATIVE_FILES: tuple[str, ...] = (
@@ -24,7 +26,7 @@ def resolve_plugin_target(
 ) -> Path:
     """설치 대상 플러그인 디렉토리 경로를 계산합니다."""
     if target_dir is not None:
-        return target_dir.expanduser().resolve()
+        return target_dir.expanduser().absolute()
     if scope == "workspace":
         base = (workspace or Path.cwd()).resolve()
         return base / ".agents" / "plugins" / PLUGIN_DIR_NAME
@@ -43,6 +45,18 @@ def install_plugin_bundle(
     dest_root = resolve_plugin_target(scope=scope, workspace=workspace, target_dir=target_dir)
     bundle_root = resources.files("agy_relay.plugin_bundle")
 
+    if target_dir is not None:
+        anchor = dest_root.parent.resolve()
+        if dest_root.parent.is_symlink():
+            raise ValueError(f"설치 상위 폴더가 심볼릭 링크입니다: {str(dest_root.parent)!r}")
+        dest_root = anchor / dest_root.name
+    elif scope == "workspace":
+        anchor = (workspace or Path.cwd()).resolve()
+    else:
+        anchor = Path.home()
+    for rel_path in BUNDLE_RELATIVE_FILES:
+        check_install_path(anchor, dest_root / rel_path)
+
     copied: list[Path] = []
     for rel_path in BUNDLE_RELATIVE_FILES:
         src_node = bundle_root
@@ -51,8 +65,7 @@ def install_plugin_bundle(
         content = src_node.read_bytes()
 
         dest_file = dest_root / rel_path
-        dest_file.parent.mkdir(parents=True, exist_ok=True)
-        dest_file.write_bytes(content)
+        private_write(dest_file, content)
         copied.append(dest_file)
 
     return dest_root, copied

@@ -87,13 +87,18 @@ class _FakeDriveFilesAPI:
         self.update_calls: list[str] = []
 
     def list(self, q: str, spaces: str, fields: str, pageSize: int) -> _FakeExecute:
-        return _FakeExecute({"files": []})
+        matches = [item for item in self.files.values()
+                   if f"name = '{item['name']}'" in q
+                   and ("mimeType =" not in q or f"mimeType = '{item['mimeType']}'" in q)
+                   and any(f"'{pid}' in parents" in q for pid in item["parents"] or ["root"])]
+        return _FakeExecute({"files": matches})
 
     def create(self, body: dict[str, Any], media_body: Any = None, fields: str = "id") -> _FakeExecute:
         self.counter += 1
         fid = f"fid_{self.counter}"
         self.files[fid] = {
             "id": fid,
+            "appProperties": body.get("appProperties", {}),
             "name": body["name"],
             "mimeType": body.get("mimeType", "text/plain"),
             "parents": body.get("parents", []),
@@ -107,7 +112,7 @@ class _FakeDriveFilesAPI:
         return _FakeExecute({"id": fileId})
 
     def get(self, fileId: str, fields: str = "mimeType") -> _FakeExecute:
-        return _FakeExecute({"mimeType": self.files[fileId]["mimeType"]})
+        return _FakeExecute(self.files[fileId])
 
     def export_media(self, fileId: str, mimeType: str) -> dict[str, Any]:
         return {"content": self.files[fileId]["content"]}
@@ -130,7 +135,7 @@ def test_google_drive_backend_inplace_update_and_doc_conversion(tmp_path: Path, 
     (workspace / "hello.py").write_text("x = 1\n", encoding="utf-8")
 
     fake_service = _FakeDriveService()
-    config = RelayConfig(project_name="drive-proj", backend="google_drive", upload_google_doc=True)
+    config = RelayConfig(project_name="drive-proj", backend="google_drive", include_code=True)
     backend = GoogleDriveBackend(config, service=fake_service)
 
     # 선택적 외부 라이브러리 임포트를 테스트용 가짜 클래스로 대체
@@ -161,7 +166,11 @@ def test_google_drive_backend_inplace_update_and_doc_conversion(tmp_path: Path, 
     assert "Redis 캐시 추가" in inbox_text
 
 
-def test_watcher_triggers_push_on_file_change(tmp_path: Path) -> None:
+def test_watcher_triggers_push_on_file_change(tmp_path: Path, monkeypatch) -> None:
+    from agy_relay.config import approval_digest, approval_path, private_write, save_config
+
+    for key in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(key, str(tmp_path / "home"))
     workspace = tmp_path / "ws_watch"
     mirror = tmp_path / "mirror"
     workspace.mkdir()
@@ -169,6 +178,8 @@ def test_watcher_triggers_push_on_file_change(tmp_path: Path) -> None:
     target.write_text("v = 1\n", encoding="utf-8")
 
     config = RelayConfig(project_name="watch-proj", backend="local_mirror", local_mirror_dir=str(mirror))
+    save_config(workspace, config)
+    private_write(approval_path(workspace), approval_digest(config))
     backend = LocalMirrorBackend(mirror)
 
     synced = []
@@ -197,3 +208,56 @@ def test_watcher_triggers_push_on_file_change(tmp_path: Path) -> None:
     target.write_text("v = 3333\n", encoding="utf-8")
     fp2 = compute_workspace_fingerprint(workspace)
     assert fp1 != fp2
+
+
+def test_drive_refuses_foreign_or_moved_targets(tmp_path, monkeypatch):
+    import pytest
+    from agy_relay.drive_sync import StorageBackendError
+
+    service = _FakeDriveService()
+    config = RelayConfig("shared-name")
+    backend = GoogleDriveBackend(config, service=service)
+    monkeypatch.setattr(
+        "agy_relay.drive_sync._import_google_drive_libs",
+        lambda: (None, None, None, None, _FakeMediaDownload, _FakeMediaUpload),
+    )
+    push_handoff(tmp_path, config, backend=backend)
+    other = tmp_path / "different-workspace"
+    other.mkdir()
+    with pytest.raises(StorageBackendError, match="식별자"):
+        push_handoff(other, config, backend=backend)
+    state = load_sync_state(tmp_path)
+    api = service.files()
+    api.files[state.file_ids["HANDOFF_LATEST"]]["parents"] = ["other"]
+    with pytest.raises(StorageBackendError, match="파일 위치"):
+        push_handoff(tmp_path, config, backend=backend, force=True)
+    assert not api.update_calls
+    api.files[state.file_ids[INBOX_FILE_NAME]]["parents"] = ["other"]
+    with pytest.raises(StorageBackendError, match="파일 위치"):
+        pull_handoff(tmp_path, config, backend=backend)
+    api.files["duplicate"] = dict(api.files[state.project_folder_id], id="duplicate")
+    with pytest.raises(StorageBackendError, match="여러 개"):
+        pull_handoff(tmp_path, config, backend=backend)
+
+
+def test_pull_ignores_same_name_other_mime(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "agy_relay.drive_sync._import_google_drive_libs",
+        lambda: (None, None, None, None, _FakeMediaDownload, _FakeMediaUpload),
+    )
+    for docs in (True, False):
+        ws = tmp_path / str(docs)
+        ws.mkdir()
+        service = _FakeDriveService()
+        config = RelayConfig("demo", upload_google_doc=docs)
+        backend = GoogleDriveBackend(config, service=service)
+        push_handoff(ws, config, backend=backend)
+        state = load_sync_state(ws)
+        files = service.files().files
+        for name in ("HANDOFF_LATEST.md", "state.json", INBOX_FILE_NAME):
+            item = files[state.file_ids[name]]
+            mime = "text/markdown" if item["mimeType"] == GOOGLE_DOC_MIME else GOOGLE_DOC_MIME
+            files["copy-" + name] = dict(item, id="copy-" + name, mimeType=mime, content="wrong")
+        files[state.file_ids[INBOX_FILE_NAME]]["content"] = "correct"
+        assert pull_handoff(ws, config, backend=backend).action == "pulled"
+        assert read_pending_inbox(ws)[0] == "correct"

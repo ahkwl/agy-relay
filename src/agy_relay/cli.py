@@ -11,12 +11,17 @@ from typing import Sequence
 
 from agy_relay import __version__
 from agy_relay.config import (
+    approval_digest,
+    approval_path,
+    auto_sync_allowed,
+    private_write,
     config_exists,
     expand_user_path,
     get_config_path,
     load_config,
     load_sync_state,
     save_config,
+    save_sync_state,
 )
 from agy_relay.drive_sync import (
     StorageBackendError,
@@ -31,20 +36,44 @@ from agy_relay.plugin_installer import install_plugin_bundle
 from agy_relay.watcher import run_watch_loop
 
 
+def _context_hint(config: RelayConfig) -> str:
+    if config.context_roots or not (config.include_conversation or config.include_artifacts):
+        return ""
+    return (
+        "외부 Antigravity 대화·아티팩트는 현재 수집되지 않습니다. "
+        "실제 세션 전용 폴더를 확인한 후 초기화 시 --context-root 옵션을 지정하세요. "
+        '예: --context-root "$HOME/.gemini/antigravity/brain/<conversation-id>" '
+        "기존 설정은 .agy-relay/config.json의 context_roots 배열을 수정하고 승인을 갱신하세요."
+    )
+
+
 def _cmd_init(args: argparse.Namespace) -> int:
     workspace = Path(args.workspace).resolve()
-    project_name = args.name or workspace.name
+    project_name = args.name or workspace.name.strip()
 
+    handoff = args.preset == "handoff"
     config = RelayConfig(
         project_name=project_name,
+        context_roots=[str(expand_user_path(root).resolve()) for root in args.context_root],
         backend=args.backend,
         drive_root_folder=args.drive_folder,
-        local_mirror_dir=args.mirror_dir or "",
+        local_mirror_dir=str(expand_user_path(args.mirror_dir)) if args.mirror_dir else "",
         upload_google_doc=not args.no_google_doc,
         use_ai_summary=args.ai_summary,
+        include_code=handoff or args.include_code,
+        include_conversation=handoff or args.include_conversation,
+        include_artifacts=handoff or args.include_artifacts,
     )
     config_path = save_config(workspace, config)
+    approval = approval_path(workspace)
+    if args.allow_auto_sync:
+        private_write(approval, approval_digest(config))
+    else:
+        approval.unlink(missing_ok=True)
     print(f"[agy-relay] 설정 저장 완료: {config_path}")
+    print(f"  - 수집 옵션: {config.collection_settings()}")
+    if hint := _context_hint(config):
+        print(f"[안내] {hint}")
     print(f"  - 프로젝트: {config.project_name}")
     print(f"  - 백엔드: {config.backend}")
     if config.backend == "local_mirror":
@@ -81,6 +110,9 @@ def _cmd_push(args: argparse.Namespace) -> int:
     workspace = Path(args.workspace).resolve()
     config = load_config(workspace)
 
+    if not args.approve and not args.preview:
+        print("미리보기는 push --preview, 전송 승인은 push --approve 를 사용하세요.", file=sys.stderr)
+        return 2
     try:
         result = push_handoff(
             workspace,
@@ -89,6 +121,8 @@ def _cmd_push(args: argparse.Namespace) -> int:
             manual_note=args.note or "",
             transcript_path=Path(args.transcript) if args.transcript else None,
             artifact_dir=Path(args.artifacts) if args.artifacts else None,
+            preview=args.preview,
+            warn=lambda reason: print(f"[안내] {reason}", file=sys.stderr),
             force=args.force,
             force_snapshot=args.snapshot,
             snapshot_tag=args.tag or "",
@@ -96,6 +130,10 @@ def _cmd_push(args: argparse.Namespace) -> int:
     except StorageBackendError as exc:
         print(f"[오류] {exc}", file=sys.stderr)
         return 1
+
+    if args.preview:
+        print(result.message)
+        return 0
 
     if args.json:
         print(
@@ -162,13 +200,16 @@ def _cmd_pull(args: argparse.Namespace) -> int:
         print(f"  - {path}")
     if pending_text:
         print("\n[새 복귀 인박스(inbox_from_web.md) 감지됨]")
-        print("Antigravity 새 세션을 시작하면 SessionStart 훅이 이 내용을 자동으로 주입합니다.")
+        print("외부 자료입니다. 로컬 파일을 직접 검토한 후 필요한 작업만 승인하세요. 읽음 표시는 agy-relay ack-inbox 로 합니다.")
     return 0
 
 
 def _cmd_watch(args: argparse.Namespace) -> int:
     workspace = Path(args.workspace).resolve()
     config = load_config(workspace)
+    if not auto_sync_allowed(workspace, config):
+        print("자동 동기화가 승인되지 않았습니다. 설정 검토 후 auto-sync --enable 을 사용하세요.", file=sys.stderr)
+        return 2
     debounce = args.debounce if args.debounce is not None else config.watch_debounce_seconds
     print(
         f"[agy-relay] 감시 시작: {workspace} "
@@ -195,6 +236,36 @@ def _cmd_watch(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_auto_sync(args: argparse.Namespace) -> int:
+    workspace = Path(args.workspace).resolve()
+    approval = approval_path(workspace)
+    if args.disable:
+        approval.unlink(missing_ok=True)
+        print("자동 동기화 승인을 해제했습니다.")
+        return 0
+    if not config_exists(workspace):
+        raise ValueError("먼저 프로젝트를 초기화하세요.")
+    config = load_config(workspace)
+    private_write(approval, approval_digest(config))
+    if hint := _context_hint(config):
+        print(f"[안내] {hint}")
+    print(f"현재 설정으로 자동 동기화를 승인했습니다. {config.collection_settings()}")
+    return 0
+
+
+def _cmd_ack_inbox(args: argparse.Namespace) -> int:
+    workspace = Path(args.workspace).resolve()
+    _, digest = read_pending_inbox(workspace)
+    if digest:
+        state = load_sync_state(workspace)
+        state.last_reviewed_inbox_hash = digest
+        save_sync_state(workspace, state)
+        print("현재 로컬 인박스를 읽음으로 표시했습니다.")
+    else:
+        print("새 인박스 내용이 없습니다.")
+    return 0
+
+
 def _cmd_status(args: argparse.Namespace) -> int:
     workspace = Path(args.workspace).resolve()
     initialized = config_exists(workspace)
@@ -212,6 +283,8 @@ def _cmd_status(args: argparse.Namespace) -> int:
             hooks_installed = False
 
     info = {
+        "collection": config.collection_settings(),
+        "context_roots": config.context_roots,
         "workspace": str(workspace),
         "initialized": initialized,
         "config_path": str(get_config_path(workspace)),
@@ -223,6 +296,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
         "last_pull_at": state.last_pull_at or "(없음)",
         "last_termination_reason": state.last_termination_reason or "(없음)",
         "has_pending_inbox": bool(pending_text),
+        "auto_sync_allowed": auto_sync_allowed(workspace, config),
     }
 
     if args.json:
@@ -243,7 +317,7 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     pkgs = {
         "googleapiclient": bool(importlib.util.find_spec("googleapiclient")),
         "google_auth_oauthlib": bool(importlib.util.find_spec("google_auth_oauthlib")),
-        "google_genai": bool(importlib.util.find_spec("google.genai")),
+        "google_genai": bool(importlib.util.find_spec("google") and importlib.util.find_spec("google.genai")),
         "watchdog": bool(importlib.util.find_spec("watchdog")),
     }
 
@@ -253,9 +327,11 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     hooks_file = workspace / ".agents" / "hooks.json"
 
     recommendations: list[str] = []
+    if hint := _context_hint(config):
+        recommendations.append(hint)
     if config.backend == "google_drive":
         if not (pkgs["googleapiclient"] and pkgs["google_auth_oauthlib"]):
-            recommendations.append("pip install -e '.[drive]'  # Google Drive API 의존성 설치")
+            recommendations.append("pip install -e .  # Google Drive API 의존성 설치")
         if not cred_path.is_file():
             recommendations.append(
                 f"Google Cloud Console에서 OAuth 데스크톱 클라이언트 JSON을 받아 {cred_path}에 두거나 "
@@ -267,6 +343,9 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
         recommendations.append("agy-relay init --install-hooks  # 현재 프로젝트 초기화")
 
     report = {
+        "collection": config.collection_settings(),
+        "context_roots": config.context_roots,
+        "auto_sync_allowed": auto_sync_allowed(workspace, config),
         "python_version": sys.version.split()[0],
         "workspace": str(workspace),
         "initialized": initialized,
@@ -290,6 +369,8 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
         return 0
 
     print(f"agy-relay v{__version__} 환경 진단 (doctor)")
+    print(f"  - 수집 옵션: {report['collection']}")
+    print(f"  - 자동 동기화 승인: {report['auto_sync_allowed']}")
     print(f"  - Python: {report['python_version']}")
     print(f"  - 워크스페이스 초기화: {'OK' if initialized else '미초기화'} (backend={config.backend})")
     print(
@@ -396,6 +477,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--no-google-doc", action="store_true", help="Google Docs 변환 업로드를 비활성화합니다.")
     p_init.add_argument("--ai-summary", action="store_true", help="GEMINI_API_KEY가 있을 때 AI 압축 요약을 추가합니다.")
     p_init.add_argument("--install-hooks", action="store_true", help="Antigravity .agents/hooks.json도 함께 설치합니다.")
+    p_init.add_argument("--preset", choices=["minimal", "handoff"], default="minimal",
+                        help="handoff는 코드·대화·아티팩트 수집을 켭니다. 자동 전송은 별도 승인입니다.")
+    p_init.add_argument("--context-root", action="append", default=[],
+                        help="외부 대화·아티팩트에 허용할 전용 폴더 (반복 가능)")
+    p_init.add_argument("--include-code", action="store_true", help="변경 코드와 Git diff 포함")
+    p_init.add_argument("--include-conversation", action="store_true", help="대화, 마지막 요청, 오류 포함")
+    p_init.add_argument("--include-artifacts", action="store_true", help="마크다운 아티팩트 포함")
+    p_init.add_argument("--allow-auto-sync", action="store_true", help="현재 설정으로 훅과 watch의 자동 전송 승인")
     p_init.set_defaults(func=_cmd_init)
 
     # auth
@@ -415,6 +504,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_push.add_argument("--snapshot", action="store_true", help="snapshots/ 폴더에 타임스탬프 백업을 함께 저장합니다.")
     p_push.add_argument("--tag", default="", help="스냅샷 파일명 태그 (예: quota, milestone)")
     p_push.add_argument("--json", action="store_true", help="결과를 JSON으로 출력합니다.")
+    mode = p_push.add_mutually_exclusive_group()
+    mode.add_argument("--preview", action="store_true", help="외부 요청 없이 요약 전 문서 JSON 출력")
+    mode.add_argument("--approve", action="store_true", help="현재 내용 전송 및 설정된 AI 요약 승인")
     p_push.set_defaults(func=_cmd_push)
 
     # pull
@@ -429,6 +521,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_watch.add_argument("--interval", type=float, default=2.0, help="폴링 간격(초)")
     p_watch.add_argument("--debounce", type=float, default=None, help="변경 후 업로드 대기 시간(초)")
     p_watch.set_defaults(func=_cmd_watch)
+
+    auto = sub.add_parser("auto-sync", help="현재 설정을 유지하며 자동 동기화 승인 관리")
+    auto.add_argument("--workspace", default=".")
+    consent = auto.add_mutually_exclusive_group(required=True)
+    consent.add_argument("--enable", action="store_true", help="현재 설정에 대해 자동 동기화 승인")
+    consent.add_argument("--disable", action="store_true", help="이 작업공간의 자동 동기화 승인 해제")
+    auto.set_defaults(func=_cmd_auto_sync)
+
+    ack = sub.add_parser("ack-inbox", help="검토한 로컬 인박스를 읽음으로 표시합니다.")
+    ack.add_argument("--workspace", default=".")
+    ack.set_defaults(func=_cmd_ack_inbox)
 
     # status
     p_status = sub.add_parser("status", help="현재 워크스페이스의 agy-relay 동기화 상태를 표시합니다.")
@@ -445,7 +548,7 @@ def build_parser() -> argparse.ArgumentParser:
     # install-hooks
     p_hooks = sub.add_parser("install-hooks", help="Antigravity .agents/hooks.json을 설치하거나 업데이트합니다.")
     p_hooks.add_argument("--workspace", default=".", help="워크스페이스 경로")
-    p_hooks.add_argument("--command-prefix", default=None, help="훅에서 실행할 커맨드 접두사 (기본값: 현재 python -m agy_relay.cli)")
+    p_hooks.add_argument("--command-prefix", default=None, help="훅에서 실행할 단일 실행 파일 경로 (기본값: 현재 python -m agy_relay.cli)")
     p_hooks.set_defaults(func=_cmd_install_hooks)
 
     # install-plugin
@@ -476,7 +579,11 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    return int(args.func(args))
+    try:
+        return int(args.func(args))
+    except (OSError, ValueError, StorageBackendError) as exc:
+        print(f"[오류] {exc}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

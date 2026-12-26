@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+import math
+from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime, timezone
 from typing import Any
 
@@ -25,26 +26,53 @@ class RelayConfig:
     max_bundle_chars: int = 36000
     max_recent_turns: int = 12
     watch_debounce_seconds: float = 15.0
+    include_code: bool = False
+    include_conversation: bool = False
+    include_artifacts: bool = False
     use_ai_summary: bool = False
     summary_model: str = "gemini-4-hydrogen"
     credentials_path: str = "~/.config/agy-relay/client_secret.json"
     token_path: str = "~/.config/agy-relay/token.json"
+    context_roots: list[str] = field(default_factory=list)
     extra_exclude_globs: list[str] = field(default_factory=list)
+
+    def collection_settings(self) -> dict[str, bool]:
+        return {"include_code": self.include_code, "include_conversation": self.include_conversation,
+                "include_artifacts": self.include_artifacts, "use_ai_summary": self.use_ai_summary}
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "RelayConfig":
-        valid_keys = {f.name for f in cls.__dataclass_fields__.values()}
-        filtered = {k: v for k, v in data.items() if k in valid_keys}
-        return cls(**filtered)
+        if not isinstance(data, dict) or not isinstance(data.get("project_name"), str):
+            raise ValueError("project_name 문자열이 필요합니다.")
+        defaults = cls(project_name="")
+        values = {}
+        for item in fields(cls):
+            key = item.name
+            if key not in data:
+                continue
+            value = data[key]
+            expected = type(getattr(defaults, key))
+            valid = type(value) is expected
+            if expected is list:
+                valid = valid and all(isinstance(entry, str) and entry for entry in value)
+            elif expected is float:
+                valid = type(value) in (int, float) and 0 <= value <= 86400 and math.isfinite(value)
+            elif expected is int:
+                valid = valid and value >= (0 if key == "max_recent_turns" else 1)
+            if not valid:
+                raise ValueError(f"잘못된 설정 항목: {key} ({item.type})")
+            values[key] = value
+        return cls(**values)
 
 
 @dataclass
 class SyncState:
     """Google Drive 파일 ID 및 마지막 동기화 해시 추적 상태."""
 
+    destination: str = ""
     root_folder_id: str = ""
     project_folder_id: str = ""
     snapshots_folder_id: str = ""
@@ -53,7 +81,7 @@ class SyncState:
     last_push_at: str = ""
     last_pull_at: str = ""
     last_inbox_hash: str = ""
-    last_injected_inbox_hash: str = ""
+    last_reviewed_inbox_hash: str = ""
     last_termination_reason: str = ""
 
     def to_dict(self) -> dict[str, Any]:

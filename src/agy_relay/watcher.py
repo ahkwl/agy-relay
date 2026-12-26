@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
+from agy_relay.config import auto_sync_allowed, config_exists, load_config
 from agy_relay.drive_sync import StorageBackend, push_handoff
 from agy_relay.models import RelayConfig, SyncResult
 from agy_relay.sanitizer import is_sensitive_path
@@ -18,7 +19,7 @@ def compute_workspace_fingerprint(workspace: Path, extra_exclude_globs: list[str
     entries: list[str] = []
 
     for path in workspace.rglob("*"):
-        if not path.is_file():
+        if path.is_symlink() or not path.is_file():
             continue
         rel = path.relative_to(workspace).as_posix()
         if is_sensitive_path(rel, extra_exclude_globs):
@@ -55,7 +56,13 @@ def run_watch_loop(
     sync_count = 0
     cycles = 0
 
+    def verify_consent() -> None:
+        if (not config_exists(workspace) or not auto_sync_allowed(workspace, config)
+                or load_config(workspace) != config):
+            raise ValueError("설정 또는 자동 동기화 승인이 변경되었습니다.")
+
     while True:
+        verify_consent()
         cycles += 1
         current = compute_workspace_fingerprint(workspace, config.extra_exclude_globs)
         now = time.monotonic()
@@ -65,6 +72,7 @@ def run_watch_loop(
             pending_since = now
 
         if pending_since is not None and (now - pending_since) >= debounce:
+            verify_consent()
             result = push_handoff(
                 workspace,
                 config,

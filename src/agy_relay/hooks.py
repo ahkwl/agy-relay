@@ -3,22 +3,24 @@
 from __future__ import annotations
 
 import json
+import os
+import shlex
 import sys
 from pathlib import Path
 from typing import Any
 
 from agy_relay.config import (
+    check_install_path,
+    private_write,
     config_exists,
     get_relay_dir,
     load_config,
-    load_sync_state,
-    save_sync_state,
+    auto_sync_allowed,
 )
 from agy_relay.drive_sync import (
     StorageBackend,
     pull_handoff,
     push_handoff,
-    read_pending_inbox,
 )
 from agy_relay.models import utc_now_iso
 
@@ -30,6 +32,8 @@ def _log_hook_error(workspace: Path, message: str) -> None:
         relay_dir = get_relay_dir(workspace)
         relay_dir.mkdir(parents=True, exist_ok=True)
         log_path = relay_dir / "hook_errors.log"
+        if log_path.is_symlink():
+            return
         with log_path.open("a", encoding="utf-8") as fh:
             fh.write(f"[{utc_now_iso()}] {message}\n")
     except OSError:
@@ -64,43 +68,45 @@ def install_antigravity_hooks(
     """워크스페이스의 .agents/hooks.json에 agy-relay Stop 및 SessionStart 훅을 설치/병합합니다."""
     workspace = workspace.resolve()
     agents_dir = workspace / ".agents"
-    agents_dir.mkdir(parents=True, exist_ok=True)
     hooks_path = agents_dir / "hooks.json"
+    check_install_path(workspace, hooks_path)
 
     existing: dict[str, Any] = {}
     if hooks_path.is_file():
-        try:
-            loaded = json.loads(hooks_path.read_text(encoding="utf-8"))
-            if isinstance(loaded, dict):
-                existing = loaded
-        except json.JSONDecodeError:
-            existing = {}
+        existing = json.loads(hooks_path.read_text(encoding="utf-8"))
+        if not isinstance(existing, dict):
+            raise ValueError("기존 hooks.json 형식을 확인하세요.")
 
-    cmd = command_prefix or f'"{sys.executable}" -m agy_relay.cli'
+    # Never interpolate the workspace into a shell command. Read it from stdin.
+    executable = command_prefix or sys.executable
+    if os.name == "nt":
+        if any(ch in executable for ch in '"%!^&|<>\r\n'):
+            raise ValueError("지원하지 않는 Windows 실행 경로입니다.")
+        cmd = f'"{executable}"'
+    else:
+        cmd = shlex.quote(executable)
+    if not command_prefix:
+        cmd += " -m agy_relay.cli"
 
-    # hooks.json은 .agents/ 디렉토리에서 실행되므로 워크스페이스 경로를 명시적으로 전달합니다.
     existing[HOOK_ENTRY_NAME] = {
         "enabled": True,
         "Stop": [
             {
                 "type": "command",
-                "command": f'{cmd} hook stop --workspace "{workspace}"',
+                "command": f'{cmd} hook stop',
                 "timeout": stop_timeout,
             }
         ],
         "SessionStart": [
             {
                 "type": "command",
-                "command": f'{cmd} hook session-start --workspace "{workspace}"',
+                "command": f'{cmd} hook session-start',
                 "timeout": start_timeout,
             }
         ],
     }
 
-    hooks_path.write_text(
-        json.dumps(existing, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
+    private_write(hooks_path, json.dumps(existing, ensure_ascii=False, indent=2) + "\n")
     return hooks_path
 
 
@@ -113,10 +119,14 @@ def handle_stop_hook(
     """Antigravity Stop 훅 페이로드를 받아 최신 핸드오프를 동기화하고 표준 응답을 반환합니다."""
     workspace = workspace_override.resolve() if workspace_override else _resolve_workspace_from_payload(payload)
 
-    if not config_exists(workspace):
+    try:
+        if not config_exists(workspace):
+            return {"decision": "stop"}
+        config = load_config(workspace)
+        if not auto_sync_allowed(workspace, config):
+            return {"decision": "stop"}
+    except (OSError, ValueError, TypeError, AttributeError):
         return {"decision": "stop"}
-
-    config = load_config(workspace)
     transcript_raw = payload.get("transcriptPath")
     artifact_raw = payload.get("artifactDirectoryPath")
     transcript_path = Path(transcript_raw) if isinstance(transcript_raw, str) and transcript_raw else None
@@ -128,6 +138,7 @@ def handle_stop_hook(
             config,
             backend=backend,
             source_tool="antigravity-hook",
+            warn=lambda reason: _log_hook_error(workspace, f"Stop: {reason}"),
             model_name=str(payload.get("modelName") or ""),
             conversation_id=str(payload.get("conversationId") or ""),
             termination_reason=str(payload.get("terminationReason") or ""),
@@ -137,7 +148,7 @@ def handle_stop_hook(
             artifact_dir=artifact_dir,
         )
     except Exception as exc:  # fail-open: 에이전트 종료를 절대 막지 않음
-        _log_hook_error(workspace, f"Stop hook push failed: {exc}")
+        _log_hook_error(workspace, f"Stop hook push failed: {type(exc).__name__}")
 
     # Stop 훅 protojson 계약 준수: 항상 정상 종료 허용
     return {"decision": "stop"}
@@ -150,41 +161,14 @@ def handle_session_start_hook(
     backend: StorageBackend | None = None,
     pull_remote: bool = True,
 ) -> dict[str, Any]:
-    """Antigravity SessionStart 훅: Drive 인박스에 새 작업 기록이 있으면 시스템 메시지로 자동 주입합니다."""
+    """Antigravity SessionStart 훅: 승인된 워크스페이스에서만 다운로드하고 외부 본문은 전달하지 않습니다."""
     workspace = workspace_override.resolve() if workspace_override else _resolve_workspace_from_payload(payload)
 
-    if not config_exists(workspace):
-        return {}
-
-    config = load_config(workspace)
-
-    if pull_remote:
-        try:
-            pull_handoff(workspace, config, backend=backend)
-        except Exception as exc:
-            _log_hook_error(workspace, f"SessionStart remote pull failed: {exc}")
-
-    inbox_text, inbox_hash = read_pending_inbox(workspace)
-    if not inbox_text:
-        return {}
-
-    state = load_sync_state(workspace)
-    state.last_injected_inbox_hash = inbox_hash
-    save_sync_state(workspace, state)
-
-    injected_message = (
-        "[agy-relay 복귀 컨텍스트]\n"
-        "Google Drive 인박스(`inbox_from_web.md`)에서 외부 도구(Gemini 앱 / Google AI Studio)로 "
-        "이어서 진행한 작업 내용이 감지되었습니다. 아래 내용을 반영해 작업을 이어가세요.\n\n"
-        f"{inbox_text}"
-    )
-
-    return {
-        "injectSteps": [
-            {
-                "systemMessage": {
-                    "systemMessage": injected_message,
-                }
-            }
-        ]
-    }
+    try:
+        if pull_remote and config_exists(workspace):
+            config = load_config(workspace)
+            if auto_sync_allowed(workspace, config):
+                pull_handoff(workspace, config, backend=backend)
+    except Exception as exc:
+        _log_hook_error(workspace, f"SessionStart remote pull failed: {type(exc).__name__}")
+    return {}

@@ -42,6 +42,14 @@ SENSITIVE_FILE_GLOBS: tuple[str, ...] = (
     "*service_account*.json",
     "*service-account*.json",
     "token.json",
+    "*secrets.*",
+    "*secret.json",
+    "*token.json",
+    "*credentials.*",
+    "kubeconfig*",
+    "application-private.*",
+    "*.local.*",
+    "transcript*.json",
     "id_rsa",
     "id_rsa.*",
     "id_ed25519",
@@ -114,7 +122,7 @@ SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "GENERIC_ASSIGNMENT",
         re.compile(
-            r"(?i)(\b[A-Z0-9_]*(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|REFRESH_TOKEN|CLIENT_SECRET|PRIVATE_KEY|AUTH_TOKEN|FIREBASE_TOKEN|PASSWORD)\b\s*[:=]\s*['\"]?)([^\s'\"`,;]{8,})(['\"]?)"
+            r"(?i)(\b[A-Z0-9_]*(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|REFRESH_TOKEN|CLIENT_SECRET|PRIVATE_KEY|AUTH_TOKEN|FIREBASE_TOKEN|PASSWORD|SECRET)\b['\"]?\s*[:=]\s*['\"]?)([^\s'\"`,;]{8,})(['\"]?)"
         ),
     ),
 )
@@ -144,6 +152,10 @@ def is_sensitive_path(relative_path: str, extra_globs: list[str] | None = None) 
     if filename in DEFAULT_EXCLUDED_DIRS or filename.endswith(".egg-info"):
         return True
 
+    if any(fnmatch.fnmatch(normalized, pat) or fnmatch.fnmatch(filename, pat)
+           for pat in extra_globs or []):
+        return True
+
     # .env.example 은 예외 허용
     if filename == ".env.example":
         return False
@@ -153,10 +165,6 @@ def is_sensitive_path(relative_path: str, extra_globs: list[str] | None = None) 
 
     for pattern in SENSITIVE_FILE_GLOBS:
         if fnmatch.fnmatch(lower_name, pattern) or fnmatch.fnmatch(lower_path, pattern):
-            return True
-
-    for pattern in extra_globs or []:
-        if fnmatch.fnmatch(normalized, pattern) or fnmatch.fnmatch(filename, pattern):
             return True
 
     ext = Path(filename).suffix.lower()
@@ -203,3 +211,25 @@ def redact_secrets(text: str) -> RedactionResult:
             total_count += n
 
     return RedactionResult(text=redacted, count=total_count)
+
+
+def check_export(**documents: str) -> None:
+    """Report the document and pattern, never the matched value."""
+    marker = re.compile(r"-----(?:BEGIN|END) [A-Z0-9 ]*PRIVATE KEY-----")
+    for field, document in documents.items():
+        label = ""
+        for pattern_name, pattern in SECRET_PATTERNS:
+            for match in pattern.finditer(document):
+                if pattern_name == "GENERIC_ASSIGNMENT" and match.group(2).startswith("[REDACTED:"):
+                    continue
+                label = pattern_name
+                break
+            if label:
+                break
+        if not label and marker.search(document):
+            label = "PRIVATE_KEY_MARKER"
+        if label:
+            raise ValueError(
+                f"민감 정보 감지 ({field}, {label}). 전송을 중단했습니다. "
+                "필요하면 extra_exclude_globs로 해당 파일을 제외하세요."
+            )

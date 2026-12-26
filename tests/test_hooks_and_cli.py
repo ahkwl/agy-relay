@@ -31,7 +31,9 @@ def test_install_hooks_merges_with_existing_hooks_json(tmp_path: Path) -> None:
     assert "hook session-start" in data[HOOK_ENTRY_NAME]["SessionStart"][0]["command"]
 
 
-def test_stop_and_session_start_hooks_full_roundtrip(tmp_path: Path) -> None:
+def test_stop_and_session_start_hooks_full_roundtrip(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
     workspace = tmp_path / "proj"
     mirror = tmp_path / "drive"
     workspace.mkdir()
@@ -50,6 +52,8 @@ def test_stop_and_session_start_hooks_full_roundtrip(tmp_path: Path) -> None:
             "--mirror-dir",
             str(mirror),
             "--install-hooks",
+            "--include-conversation",
+            "--allow-auto-sync",
         ]
     )
     assert rc == 0
@@ -76,13 +80,9 @@ def test_stop_and_session_start_hooks_full_roundtrip(tmp_path: Path) -> None:
     # 웹 Gemini에서 inbox_from_web.md 작성 후 SessionStart 훅 실행
     (proj_mirror / INBOX_FILE_NAME).write_text("예외 처리 시 ValueError만 잡도록 수정해줘.", encoding="utf-8")
     start_out = handle_session_start_hook({"cwd": str(workspace), "hookEventName": "SessionStart"})
-    assert "injectSteps" in start_out
-    sys_msg = start_out["injectSteps"][0]["systemMessage"]["systemMessage"]
-    assert "ValueError만 잡도록 수정해줘" in sys_msg
-
-    # 동일 인박스는 두 번째 세션에서 중복 주입되지 않음
-    start_out_2 = handle_session_start_hook({"cwd": str(workspace), "hookEventName": "SessionStart"})
-    assert start_out_2 == {}
+    assert start_out == {}
+    assert "ValueError" in (workspace / ".agy-relay" / INBOX_FILE_NAME).read_text(encoding="utf-8")
+    assert handle_session_start_hook({"cwd": str(workspace)}, pull_remote=False) == {}
 
 
 def test_cli_push_pull_status_json(tmp_path: Path, capsys: object) -> None:
@@ -103,7 +103,7 @@ def test_cli_push_pull_status_json(tmp_path: Path, capsys: object) -> None:
         ]
     ) == 0
 
-    assert cli_main(["push", "--workspace", str(workspace), "--note", "체크포인트 1", "--json"]) == 0
+    assert cli_main(["push", "--approve", "--workspace", str(workspace), "--note", "체크포인트 1", "--json"]) == 0
     assert cli_main(["pull", "--workspace", str(workspace), "--json"]) == 0
     assert cli_main(["status", "--workspace", str(workspace), "--json"]) == 0
     assert cli_main(["doctor", "--workspace", str(workspace), "--json"]) == 0

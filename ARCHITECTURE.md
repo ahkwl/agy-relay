@@ -6,7 +6,7 @@
 
 ### 왜 Google Drive 허브인가?
 * **Gemini 앱**: `@Google Drive` 확장으로 Google Docs/Markdown 문서를 직접 참조 가능
-* **Google AI Studio**: `Insert from Drive`로 프롬프트/코드 컨텍스트 즉시 첨부 가능
+* **Google AI Studio**: Google Drive에서 핸드오프 문서 첨부
 * **Antigravity**: Lifecycle Hooks(`Stop`, `SessionStart`) 및 CLI를 통해 자동 Push/Pull 가능
 * **NotebookLM / Gemini API**: Drive 문서를 소스로 추가하거나 Context Caching에 재사용 가능
 
@@ -19,13 +19,13 @@
    │  트리거:
    │   - Antigravity `Stop` Hook (턴 종료 / MAX_TOKEN_BUDGET_EXCEEDED / ERROR)
    │   - 백그라운드 감시 (`agy-relay watch`)
-   │   - 수동 명령 (`agy-relay push`)
+   │   - 수동 명령 (`agy-relay push --approve`)
    ▼
 1. Collector (수집기)
-   - Git 상태(브랜치, 최근 커밋, status, diff)
-   - Antigravity transcript(.jsonl) 최근 대화 및 마지막 요청
-   - Antigravity 아티팩트(.md) 요약
-   - 프로젝트 주요 변경 파일 발췌
+   - Git HEAD, 선택 시 브랜치와 현재 폴더 범위의 최근 커밋 ID, 필터링한 변경 경로 및 diff
+   - 선택 시 Antigravity transcript(.jsonl) 최근 대화 및 마지막 요청
+   - 선택 시 Antigravity 아티팩트(.md) 발췌
+   - 선택 시 허용된 소스 확장자의 변경 파일 발췌
    ▼
 2. Sanitizer (보안 마스킹 & 필터링)
    - .env, credentials, 키 파일, 바이너리 자동 제외
@@ -66,13 +66,13 @@ Google Drive/
 `.agents/hooks.json`에 다음 두 훅을 설치하여 Antigravity와 네이티브로 연동합니다.
 
 ### 4.1 `Stop` Hook (자동 업로드)
-* Antigravity 실행 루프가 종료될 때(`NO_TOOL_CALL`, `MAX_TOKEN_BUDGET_EXCEEDED`, `ERROR`, `MAX_INVOCATIONS` 등) `stdin`으로 전달되는 `transcriptPath`, `artifactDirectoryPath`, `cwd`, `terminationReason`, `lastUserInput`을 읽어 핸드오프 문서를 자동 갱신합니다.
+* 사용자 홈에 저장된 워크스페이스별 승인과 현재 설정이 일치할 때만 업로드합니다.
 * `MAX_TOKEN_BUDGET_EXCEEDED` 또는 `ERROR`로 종료된 경우 자동으로 `snapshots/` 백업까지 함께 남깁니다.
-* 훅 실행 지연을 방지하기 위해 기본값은 짧은 타임아웃과 해시 기반 변경 감지(no-op 스킵)를 적용하며, 원격 업로드 시 비동기 백그라운드 모드(`--async-upload`)를 지원합니다.
+* 업로드 전에 민감 정보 잔존 여부를 검사합니다. 같은 대상과 콘텐츠 해시는 중복 전송을 생략합니다.
 * `stdout`에는 Antigravity `Stop` 훅 protojson 계약에 따라 `{"decision": "stop"}`을 반환하여 정상 종료를 방해하지 않습니다.
 
-### 4.2 `SessionStart` Hook (복귀 시 인박스 자동 주입)
-* 새 Antigravity 세션이 시작될 때 로컬에 동기화된 `inbox_from_web.md`(또는 최신 핸드오프 메모)에 미처리 내용이 있으면 `injectSteps`의 `systemMessage`로 자동 주입하여, 웹 Gemini/AI Studio에서 이어서 작업한 내용을 곧바로 이어받을 수 있습니다.
+### 4.2 `SessionStart` Hook
+* 자동 동기화를 승인한 경우 자료를 로컬로 가져옵니다. 반환값은 `{}`이며 인박스 내용은 사용자가 직접 검토합니다. `ack-inbox`가 현재 본문의 해시를 기록하며 내용이 변경되면 다시 미확인 상태가 됩니다.
 
 ---
 
