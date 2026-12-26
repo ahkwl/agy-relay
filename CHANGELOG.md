@@ -1,6 +1,6 @@
 # 변경 기록
 
-## 0.1.2 (미출시)
+## 0.1.2
 
 - `agy-relay setup`이 실행 경로를 확인하고 Google Drive 로그인, 전역 플러그인 설치와 Bash·Zsh·PowerShell 설정을 안내합니다.
 - `agy-relay uninstall`이 기존 파일을 복원하고 추가된 셸 설정을 제거합니다. 설치 후 수정한 관리 파일은 덮어쓰지 않습니다.

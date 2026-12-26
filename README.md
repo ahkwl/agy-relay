@@ -26,16 +26,16 @@
 
 ---
 
-## 설치와 초기 설정 (0.1.2 개발 버전)
+## 설치와 초기 설정
 
-Python 3.11 이상과 Antigravity CLI가 필요합니다. 현재 PyPI의 0.1.1에는 `setup`과 `uninstall`이 없습니다. 0.1.2 소스가 있는 폴더에서 다음 명령을 실행하세요.
+Python 3.11 이상과 Antigravity CLI가 필요합니다. `setup`과 `uninstall`은 0.1.2부터 지원합니다.
 
 ```bash
-pipx install .                 # 또는 활성화된 가상환경에서 pip install .
+pipx install agy-relay  # 또는 활성화된 가상환경에서 pip install agy-relay
 agy-relay setup
 ```
 
-배포 후에는 `pipx install agy-relay` 또는 `pip install agy-relay`로 설치할 수 있습니다. 새 터미널에서도 `agy`, `agy-relay`, `agy-relay-onboard` 세 명령이 PATH에 있어야 합니다. 가상환경을 쓴다면 매번 활성화하세요.
+기존 사용자는 `pipx upgrade agy-relay` 또는 `pip install --upgrade agy-relay`로 업데이트하세요. 새 터미널에서도 `agy`, `agy-relay`, `agy-relay-onboard` 세 명령이 PATH에 있어야 합니다. 가상환경을 쓴다면 매번 활성화하세요.
 
 1. `setup`이 감지한 실행 파일과 셸 프로필, 전역 플러그인 위치를 확인하고 동의하세요. 기본 응답은 취소입니다.
 2. 처음이라면 아래 **방법 A**의 1~3단계에 따라 Google Drive API를 켜고 데스크톱 앱 OAuth JSON을 발급하세요. 경로를 입력하거나 `agy-relay setup --credentials ~/Downloads/client_secret.json`을 실행한 뒤 브라우저에서 로그인하세요. 기존 기본 토큰은 재사용합니다. 인증을 미루려면 `--skip-auth`로 설치한 뒤 `agy-relay auth --credentials 파일경로`를 실행하세요.
