@@ -414,16 +414,18 @@ def _cmd_install_plugin(args: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_hook(args: argparse.Namespace) -> int:
-    # Windows 등 기본 인코딩이 UTF-8이 아닌 환경에서도 한글 입출력이 깨지지 않도록 보장합니다.
-    for stream in (sys.stdin, sys.stdout):
-        reconfigure = getattr(stream, "reconfigure", None)
-        if callable(reconfigure):
-            try:
-                reconfigure(encoding="utf-8", errors="replace")
-            except Exception:
-                pass
+def _configure_utf8(stream: object) -> None:
+    reconfigure = getattr(stream, "reconfigure", None)
+    if callable(reconfigure):
+        try:
+            reconfigure(encoding="utf-8", errors="replace")
+        except (OSError, ValueError):
+            # Some redirected streams cannot be reconfigured after reading.
+            pass
 
+
+def _cmd_hook(args: argparse.Namespace) -> int:
+    _configure_utf8(sys.stdin)
     raw_stdin = sys.stdin.read().strip() if not sys.stdin.isatty() else ""
     payload: dict = {}
     if raw_stdin:
@@ -577,6 +579,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    # argparse can print help or exit before dispatching a command. Configure
+    # real CLI streams early without changing callers' streams for main(argv).
+    if argv is None:
+        _configure_utf8(sys.stdout)
+        _configure_utf8(sys.stderr)
     parser = build_parser()
     args = parser.parse_args(argv)
     try:

@@ -1,6 +1,9 @@
 """Antigravity Hooks 및 CLI End-to-End 테스트."""
 
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 from agy_relay.cli import main as cli_main
@@ -139,3 +142,18 @@ def test_workspace_plugin_bundle_is_valid() -> None:
     assert isinstance(hooks_data["agy-relay-plugin-sync"]["Stop"], list)
     assert isinstance(hooks_data["agy-relay-plugin-sync"]["SessionStart"], list)
 
+
+def test_cli_help_with_legacy_output_encoding() -> None:
+    """Exercise argparse before any subcommand handler, with Windows pipe encoding."""
+    env = dict(os.environ, PYTHONIOENCODING="cp1252:strict")
+    for args, expected in [
+        (["--help"], "Google Drive 기반 Antigravity ↔ Gemini"),
+        (["push", "--help"], "외부 요청 없이"),
+    ]:
+        result = subprocess.run(
+            [sys.executable, "-m", "agy_relay.cli", *args],
+            env=env,
+            capture_output=True,
+            check=True,
+        )
+        assert expected in result.stdout.decode("utf-8")
